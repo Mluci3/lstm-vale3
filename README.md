@@ -4,11 +4,11 @@
 
 ## Descrição
 
-API para previsão de preços de fechamento das ações da VALE3 utilizando redes neurais LSTM (Long Short-Term Memory). O projeto contempla toda a pipeline de desenvolvimento, desde a coleta de dados até o deploy em produção na AWS.
+API para previsão de preços de fechamento das ações da VALE3 utilizando redes neurais LSTM (Long Short-Term Memory). O projeto contempla toda a pipeline de desenvolvimento, desde a coleta de dados até o deploy na AWS.
 
-**🔗 API em Produção:** https://6qvbjbl3ie.execute-api.sa-east-1.amazonaws.com
+> ℹ️ **Status:** a API foi publicada na AWS (Lambda + API Gateway) e validada, e hoje está **desativada para evitar custo**. Para rodar, use a imagem Docker ou a execução local descritas abaixo.
 
-> ⚠️ **Nota sobre cold start:** a API roda em AWS Lambda com container Docker (TensorFlow completo). Se ficar sem receber requisições por um tempo, a primeira chamada após esse período leva cerca de **8 a 10 segundos** (cold start: o container sobe e carrega o modelo). As chamadas seguintes respondem em menos de 100ms. A função foi configurada com memória suficiente (3 GB) para que esse cold start fique bem abaixo do limite de 30s do API Gateway.
+> ⚠️ **Nota sobre cold start (quando ativa):** a API roda em AWS Lambda com container Docker (TensorFlow completo). Se ficar sem receber requisições por um tempo, a primeira chamada após esse período leva cerca de **8 a 10 segundos** (cold start: o container sobe e carrega o modelo). As chamadas seguintes respondem em menos de 100ms. A função foi configurada com memória suficiente (3 GB) para que esse cold start fique bem abaixo do limite de 30s do API Gateway.
 
 ---
 
@@ -113,17 +113,11 @@ lstm-vale3/
 ├── data/
 │   ├── raw/                    # Dados brutos
 │   └── processed/              # Dados processados
-│       ├── X_train.npy
-│       ├── X_val.npy
-│       ├── X_test.npy
-│       ├── y_train.npy
-│       ├── y_val.npy
-│       ├── y_test.npy
-│       └── config.json
+│       ├── X_*.npy / y_*.npy   # Gerados localmente pelos notebooks (fora do Git)
+│       └── config.json         # Janela, splits e parâmetros do scaler
 ├── models/
-│   ├── lstm_vale3.h5           # Modelo treinado (formato H5)
-│   ├── lstm_vale3.keras        # Modelo treinado (formato Keras)
-│   ├── lstm_vale3_best.keras   # Melhor modelo durante treino
+│   ├── lstm_vale3.h5           # Modelo usado em produção (formato H5)
+│   ├── *.keras                 # Checkpoints de treino, gerados localmente (fora do Git)
 │   ├── scaler.joblib           # Normalizador
 │   └── metricas.json           # Métricas do modelo
 ├── notebooks/
@@ -140,10 +134,12 @@ lstm-vale3/
 │       ├── __init__.py
 │       └── main.py             # API FastAPI
 ├── assets/                     # Imagens do README (ex: previsao_vs_real.png)
-├── tests/                      # Testes automatizados (pytest)
+├── tests/                      # Testes automatizados (pytest): dados, avaliação e API
 ├── .github/workflows/ci.yml    # CI no GitHub Actions
 ├── Dockerfile
-├── requirements.txt
+├── pytest.ini
+├── requirements.txt            # Desenvolvimento e notebooks
+├── requirements-deploy.txt     # Imagem de produção (Lambda)
 └── README.md
 ```
 
@@ -165,7 +161,7 @@ lstm-vale3/
 
 **Request:**
 ```bash
-curl -X POST https://6qvbjbl3ie.execute-api.sa-east-1.amazonaws.com/predict \
+curl -X POST http://localhost:8000/predict \
   -H "Content-Type: application/json" \
   -d '{"precos": [52.5,53.1,52.8,53.5,54.0,53.8,54.2,54.5,54.1,53.9,54.3,54.8,55.0,54.7,55.2,55.5,55.1,54.9,55.3,55.8,56.0,55.7,56.2,56.5,56.1,55.9,56.3,56.8,57.0,56.7,57.2,57.5,57.1,56.9,57.3,57.8,58.0,57.7,58.2,58.5,58.1,57.9,58.3,58.8,59.0,58.7,59.2,59.5,59.1,58.9,59.3,59.8,60.0,59.7,60.2,60.5,60.1,59.9,60.3,60.8]}'
 ```
@@ -227,6 +223,11 @@ uvicorn main:app --reload --port 8000
 
 Acesse: http://localhost:8000/docs
 
+6. **Rode os testes** (os mesmos do CI):
+```bash
+pytest
+```
+
 ---
 
 ## 🐳 Docker
@@ -245,7 +246,7 @@ docker run -p 8000:8080 lstm-vale3-api:latest
 
 ## ☁️ Deploy AWS
 
-O projeto está deployado na AWS usando:
+O projeto foi publicado na AWS (hoje desativado para evitar custo) usando:
 - **AWS Lambda** - Execução serverless
 - **API Gateway** - Endpoint HTTP
 - **ECR** - Registro de imagens Docker
@@ -260,7 +261,7 @@ Cliente → API Gateway → Lambda (Container) → ECR (Imagem Docker)
 ## 📈 Pipeline de Dados
 
 1. **Coleta:** Download de 5 anos de dados históricos da VALE3 via yfinance
-2. **Limpeza:** Remoção de valores nulos, tratamento de outliers
+2. **Limpeza:** Remoção de valores nulos; outliers e volatilidade analisados na exploração (notebook 01)
 3. **Normalização:** MinMaxScaler (0 a 1)
 4. **Sequenciamento:** Janela deslizante de 60 dias
 5. **Divisão:** 80% treino / 10% validação / 10% teste
@@ -282,6 +283,10 @@ O modelo consegue capturar a tendência geral dos preços, com erro médio de R$
 
 ### Limitações conhecidas
 - **O LSTM não bate o baseline ingênuo** no conjunto de teste (ver comparação acima). Isso é esperado para previsão do nível de preço de uma ação e está documentado de forma transparente, não escondido.
+- O modelo prevê só o próximo dia, a partir apenas do preço de fechamento (uma feature).
+
+### Cuidados contra vazamento de dados
+- Divisão **temporal** 80/10/10, sem embaralhar: validação e teste são sempre posteriores ao treino.
 - O `MinMaxScaler` é ajustado (fit) apenas no conjunto de treino e aplicado (transform) ao restante da série, evitando vazamento de dados do futuro (val/teste) para a escala usada no treino.
 
 ---
@@ -326,6 +331,5 @@ Este projeto foi desenvolvido como parte do Tech Challenge da Pós-Graduação e
 
 ## 🔗 Links Úteis
 
-- **API em Produção:** https://6qvbjbl3ie.execute-api.sa-east-1.amazonaws.com
-- **Documentação Swagger:** https://6qvbjbl3ie.execute-api.sa-east-1.amazonaws.com/docs
-- **Health Check:** https://6qvbjbl3ie.execute-api.sa-east-1.amazonaws.com/health
+- **Documentação Swagger (local):** http://localhost:8000/docs
+- **Health Check (local):** http://localhost:8000/health
